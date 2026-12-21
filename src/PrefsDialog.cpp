@@ -70,6 +70,16 @@ PrefsDialog::PrefsDialog(wxWindow* parent, const ExhaustSettings& s)
   m_loss->SetValue(s.alarmOnLoss);
   grid->Add(m_loss);
 
+  label("");
+  m_engine = new wxCheckBox(this, wxID_ANY, U8("Motorsignal vom Tracker (PGN 127501)"));
+  m_engine->SetValue(s.engineSignal);
+  m_engine->SetToolTip(U8("Motor aus: keine Vorwarnung und kein Alarm (der Auspuff heizt sich nach "
+                          "dem Abstellen auf). Nach dem Start 10 min Schonfrist: Alarm nur, wenn die "
+                          "Temperatur um mehr als 2 °C über den Startwert steigt. Ohne Meldung vom "
+                          "Tracker Überwachung wie ohne Motorsignal. Braucht in OpenCPN eine "
+                          "Verbindung Netzwerk/UDP, Port 1459, Protokoll NMEA 2000."));
+  grid->Add(m_engine);
+
   label(U8("Alarmton (WAV, leer = Standard):"));
   m_file = new wxFilePickerCtrl(this, wxID_ANY, s.soundFile, U8("Alarmton wählen"),
                                 "WAV (*.wav)|*.wav", wxDefaultPosition, wxDefaultSize,
@@ -117,5 +127,6 @@ ExhaustSettings PrefsDialog::GetSettings() const {
   s.soundEnabled = m_sound->GetValue();
   s.alarmOnLoss = m_loss->GetValue();
   s.soundFile = m_file->GetPath();
+  s.engineSignal = m_engine->GetValue();
   return s;
 }

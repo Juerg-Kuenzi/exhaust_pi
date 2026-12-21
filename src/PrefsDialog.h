@@ -29,5 +29,6 @@ private:
   wxSpinCtrl* m_timeout;
   wxCheckBox* m_sound;
   wxCheckBox* m_loss;
+  wxCheckBox* m_engine;
   wxFilePickerCtrl* m_file;
 };

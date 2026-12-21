@@ -1,6 +1,8 @@
 # ExhaustTemp – Abgastemperatur-Plugin für OpenCPN
 
-Zeigt die Abgastemperatur eines nassen Auspuffs groß als Zahl an und überwacht sie dreifach: Vorwarnstufe (Teildefekt des Impellers), Alarmwert und Anstiegsgeschwindigkeit (Totalausfall des Impellers). Optional wird auch ein Datenausfall gemeldet.
+Zeigt die Abgastemperatur eines nassen Auspuffs groß als Zahl an und überwacht sie dreifach: Vorwarnstufe (Teildefekt des Impellers), Alarmwert und Anstiegsgeschwindigkeit (Totalausfall des Impellers). Optional wird auch ein Datenausfall gemeldet. Ab 1.3.0 kann das Plugin das Motorsignal vom [Ismé Tracker](https://github.com/Juerg-Kuenzi/Isme-Tracker) auswerten: bei stehendem Motor keine Vorwarnung und kein Alarm, nach dem Start eine Schonfrist.
+
+Benötigt OpenCPN 5.8 oder neuer (Plugin-API 1.18).
 
 ## Datenformat
 
@@ -28,6 +30,28 @@ Optionen → Verbindungen → Verbindung hinzufügen:
 - Port: `1456`
 - Richtung: Empfangen
 - Keine Eingangsfilter, die XDR-Sätze blockieren
+
+## Motorsignal vom Tracker (ab 1.3.0, optional)
+
+Ein nasser Auspuff heizt sich nach dem Abstellen auf die Motorraumtemperatur auf (~64 °C) und würde Vorwarnung und Alarm auslösen. Der Ismé Tracker fragt den Digitaleingang „Motor“ des Cerbo GX ab und sendet den Zustand als NMEA-2000-Meldung **PGN 127501** (*Binary Switch Bank Status*) im YD-RAW-Format per UDP auf **Port 1459**, Bank 0, Kanal 1. Mit eingeschaltetem Motorsignal gilt, gleich wie im Wio-Display:
+
+| Motorsignal | Überwachung |
+|---|---|
+| Motor aus | keine Vorwarnung, kein Alarm; ein laufender Alarm endet |
+| nach dem Start (aus → läuft) | 10 min Schonfrist: überwacht wird nur, wenn die Temperatur um mehr als 2 °C über den Wert beim Start steigt (ein Warmstart fällt von ~64 °C, ein Impellerausfall steigt) |
+| Motor läuft, nach der Schonfrist | wie gewohnt |
+| keine Meldung (6 s), Tracker erreicht den Cerbo nicht, Cerbo-Eingang fehlerhaft | wie ohne Motorsignal |
+| nach dem Start von OpenCPN, noch keine Meldung | höchstens 1 min keine Überwachung, dann wie ohne Motorsignal |
+
+Der Zustand steht im Tooltip der Anzeige und bei jeder Änderung im OpenCPN-Log. Datenausfall des Abgassensors wird weiterhin gemeldet.
+
+Einrichtung:
+
+1. Tracker und Cerbo einrichten (README des Trackers, Abschnitt „Cerbo-Gateway“).
+2. OpenCPN: Optionen → Verbindungen → Verbindung hinzufügen: Netzwerk, **Protokoll NMEA 2000**, UDP, Adresse `0.0.0.0`, Port **1459**, Empfangen.
+3. Optionen → Plugins → ExhaustTemp → Einstellungen: **Motorsignal vom Tracker** einschalten.
+
+Testen ohne Tracker: `python3 tools/engine_sender.py` sendet den Motorstatus (Tasten e/a/x/u), zusammen mit `tools/test_sender.py` für die Temperatur.
 
 ## Fertiges Paket von GitHub (ohne eigene Installation)
 
@@ -90,6 +114,7 @@ Benötigt CMake, einen C++-Compiler, gettext und die wxWidgets-Entwicklungspaket
 | Vorwarnung | 50 °C | Gelbe Anzeige und einmaliger Ton, z. B. bei reduziertem Kühlwasserfluss. |
 | Alarm | 60 °C | Rote Anzeige, Ton alle 3 s bis zur Quittierung. |
 | Hysterese | 5 °C | Vorwarnung/Alarm enden erst um diesen Betrag unter dem Wert. |
+| Motorsignal vom Tracker | aus | siehe Abschnitt „Motorsignal vom Tracker“ |
 
 **Anstiegsberechnung:** lineare Regression über die Messwerte der letzten 30 Sekunden (mindestens 15 s Daten). Es zählen nur Messwerte oberhalb der minimalen Betriebstemperatur. Fällt die Temperatur darunter, beginnt die Berechnung neu. Damit stört das Aufwärmen auch dann nicht, wenn die Betriebstemperatur nur knapp über der Schwelle liegt.
 
@@ -114,6 +139,7 @@ Alarmlogik mit simulierten Motorläufen prüfen (kein OpenCPN nötig):
 
 ```bash
 g++ -std=c++14 -Isrc tests/test_logic.cpp src/exhaust_logic.cpp -o test_logic && ./test_logic
+g++ -std=c++14 -Isrc tests/test_engine.cpp src/engine_signal.cpp src/exhaust_logic.cpp -o test_engine && ./test_engine
 ```
 
 Plugin in OpenCPN mit simulierten Daten testen:

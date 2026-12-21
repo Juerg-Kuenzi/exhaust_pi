@@ -41,8 +41,11 @@ public:
   void SetParams(const LogicParams& p) { m_p = p; }
   const LogicParams& Params() const { return m_p; }
 
-  // Neuer Messwert: Zeit in Sekunden (monoton), Temperatur in °C
-  Events AddSample(double tSec, double temp);
+  // Neuer Messwert: Zeit in Sekunden (monoton), Temperatur in °C.
+  // allowed = false (Motor aus oder Schonfrist nach dem Start, siehe
+  // EngineGate in engine_signal.h): keine Vorwarnung, kein Alarm; ein
+  // laufender Alarm oder eine Vorwarnung endet.
+  Events AddSample(double tSec, double temp, bool allowed = true);
 
   // Verlauf verwerfen (z. B. nach Datenausfall), Alarmzustand bleibt
   void ResetHistory() { m_hist.clear(); m_rateValid = false; }

@@ -7,6 +7,9 @@
 //   $IIXDR,C,412.5,C,EXHAUST*hh
 // (Typ C = Temperatur, Wert, Einheit C/F/K, Name des Messwertgebers)
 // Die Daten kommen über eine normale OpenCPN-Verbindung (z. B. UDP Port 1456).
+//
+// Motorsignal (ab 1.3.0, optional): PGN 127501 vom Ismé Tracker über eine
+// NMEA-2000-Verbindung (UDP Port 1459), siehe engine_signal.h.
 
 #include "exhaust_pi.h"
 
@@ -18,6 +21,8 @@
 
 #include "ExhaustWindow.h"
 #include "PrefsDialog.h"
+
+wxDEFINE_EVENT(EVT_EXHAUST_N2K_127501, ObservedEvt);
 
 // --- Einstiegspunkte für OpenCPN -------------------------------------------
 
@@ -108,7 +113,12 @@ wxString DefaultSoundFile() {
 
 // --- Plugin -----------------------------------------------------------------
 
-exhaust_pi::exhaust_pi(void* ppimgr) : opencpn_plugin_116(ppimgr) {}
+exhaust_pi::exhaust_pi(void* ppimgr) : opencpn_plugin_118(ppimgr) {}
+
+uint32_t exhaust_pi::NowMs() {
+  // nur Differenzen werden gebraucht, der Überlauf nach 49 Tagen stört nicht
+  return static_cast<uint32_t>(wxGetUTCTimeMillis().GetValue());
+}
 
 int exhaust_pi::Init() {
   m_parent = GetOCPNCanvasWindow();
@@ -117,6 +127,12 @@ int exhaust_pi::Init() {
 
   m_toolId = InsertPlugInTool("", GetPlugInBitmap(), GetPlugInBitmap(), wxITEM_CHECK,
                               U8("Abgastemperatur"), "", nullptr, -1, 0, this);
+
+  // Motorsignal: PGN 127501 von jeder NMEA-2000-Verbindung
+  m_switchBankListener = GetListener(NMEA2000Id(static_cast<int>(kPgnBinarySwitchBank)),
+                                     EVT_EXHAUST_N2K_127501, this);
+  Bind(EVT_EXHAUST_N2K_127501, [this](ObservedEvt& ev) { HandleSwitchBank(ev); });
+  m_gate.SetEnabled(m_cfg.engineSignal, NowMs());
 
   m_timer.reset(new PiTimer([this] { OnTick(); }));
   m_timer->Start(1000);
@@ -128,6 +144,7 @@ int exhaust_pi::Init() {
 }
 
 bool exhaust_pi::DeInit() {
+  m_switchBankListener.reset();
   if (m_timer) {
     m_timer->Stop();
     m_timer.reset();
@@ -164,7 +181,9 @@ wxString exhaust_pi::GetLongDescription() {
       "Überwacht werden: eine Vorwarnstufe (z. B. Teildefekt des Impellers), "
       "ein Alarmwert sowie die Anstiegsgeschwindigkeit oberhalb der minimalen "
       "Betriebstemperatur (z. B. Totalausfall des Impellers). Optional wird auch "
-      "ein Datenausfall gemeldet.");
+      "ein Datenausfall gemeldet.\n"
+      "Optional mit Motorsignal vom Ismé Tracker (PGN 127501): bei stehendem "
+      "Motor keine Vorwarnung und kein Alarm, nach dem Start eine Schonfrist.");
 }
 
 void exhaust_pi::SetNMEASentence(wxString& sentence) {
@@ -179,8 +198,62 @@ void exhaust_pi::SetNMEASentence(wxString& sentence) {
     m_lossAcked = false;
     wxLogMessage("exhaust_pi: Daten wieder vorhanden");
   }
-  HandleEvents(m_logic.AddSample(m_lastRx.ToDouble() / 1000.0, m_temp));
+  m_gate.OnReading(m_temp);
+  const bool allowed = m_gate.MonitorAllowed(m_temp, NowMs());
+  HandleEvents(m_logic.AddSample(m_lastRx.ToDouble() / 1000.0, m_temp, allowed));
   RefreshWindow();
+}
+
+// PGN 127501 (Binary Switch Bank Status): Bank 0, Kanal 1 = Motor
+void exhaust_pi::HandleSwitchBank(ObservedEvt& ev) {
+  std::vector<uint8_t> payload =
+      GetN2000Payload(NMEA2000Id(static_cast<int>(kPgnBinarySwitchBank)), ev);
+  N2kMessage msg;
+  uint8_t value;
+  if (!DecodeN2kPayload(payload, msg) || msg.pgn != kPgnBinarySwitchBank) return;
+  if (!DecodeSwitchBank(msg.data, msg.length, kEngineBank, kEngineChannel, value)) return;
+  m_engine.OnValue(value, NowMs());
+  UpdateEngine();
+}
+
+// Motorsignal an die Überwachung weitergeben (jede Sekunde und bei jeder Meldung)
+void exhaust_pi::UpdateEngine() {
+  const uint32_t now = NowMs();
+  m_gate.SetEnabled(m_cfg.engineSignal, now);
+  const EngineState before = m_gate.State();
+  const EngineState s = m_cfg.engineSignal ? m_engine.State(now) : EngineState::Unknown;
+  m_gate.OnState(s, now);
+  if (s != before) {
+    if (m_cfg.engineSignal) wxLogMessage("exhaust_pi: %s", EngineInfo(now));
+    RefreshWindow();
+  }
+}
+
+wxString exhaust_pi::EngineInfo(uint32_t now) const {
+  if (!m_cfg.engineSignal) return wxEmptyString;
+  if (m_gate.InStartupHold(now))
+    return U8("Warte auf Motorsignal vom Tracker – Überwachung ruht höchstens 1 min");
+  switch (m_gate.State()) {
+    case EngineState::Off:
+      return U8("Motor aus – Überwachung ruht");
+    case EngineState::Running:
+      if (m_gate.InGrace(now))
+        return wxString::Format(U8("Motor gestartet – Schonfrist, Alarm nur bei Anstieg um mehr als %.0f °C"),
+                                EngineGate::kGraceRise);
+      return U8("Motor läuft");
+    case EngineState::Unknown:
+      break;
+  }
+  wxString why;
+  switch (m_engine.Reason(now)) {
+    case EngineReason::CerboUnavailable: why = U8("Tracker erreicht den Cerbo nicht"); break;
+    case EngineReason::CerboError: why = U8("Cerbo-Eingang Motor fehlerhaft"); break;
+    case EngineReason::Stale:
+      why = wxString::Format(U8("Kein Motorsignal vom Tracker seit %u s"), m_engine.SecondsSinceData(now));
+      break;
+    default: why = U8("Kein Motorsignal vom Tracker"); break;
+  }
+  return why + U8(" – Überwachung wie ohne Motorsignal");
 }
 
 void exhaust_pi::HandleEvents(const ExhaustLogic::Events& ev) {
@@ -206,6 +279,8 @@ void exhaust_pi::HandleEvents(const ExhaustLogic::Events& ev) {
 // Wird jede Sekunde aufgerufen: Datenausfall erkennen, Alarmton wiederholen
 void exhaust_pi::OnTick() {
   ++m_tick;
+  UpdateEngine();
+  if (m_cfg.engineSignal && m_tick % 5 == 0) RefreshWindow();  // Schonfrist, Zeit seit Meldung
 
   if (m_haveValue && !m_dataLost &&
       (wxGetUTCTimeMillis() - m_lastRx) > wxLongLong(m_cfg.timeoutSec) * 1000) {
@@ -258,6 +333,7 @@ DisplayState exhaust_pi::MakeDisplayState() const {
   st.rate = m_logic.Rate();
   st.ackPossible = (st.level == Level::Alarm && !st.acked) ||
                    (m_dataLost && m_cfg.alarmOnLoss && !m_lossAcked);
+  st.engineInfo = EngineInfo(NowMs());
   return st;
 }
 
@@ -322,6 +398,7 @@ void exhaust_pi::ShowPreferencesDialog(wxWindow* parent) {
   SaveConfig();
   m_logic.SetParams(m_cfg.alarm);
   m_logic.ResetHistory();
+  UpdateEngine();
   RefreshWindow();
 }
 
@@ -340,6 +417,7 @@ void exhaust_pi::LoadConfig() {
   c->Read("SoundEnabled", &m_cfg.soundEnabled, true);
   c->Read("AlarmOnLoss", &m_cfg.alarmOnLoss, true);
   c->Read("SoundFile", &m_cfg.soundFile, "");
+  c->Read("EngineSignal", &m_cfg.engineSignal, false);
   c->Read("ShowWindow", &m_showWindow, true);
   int x = -1, y = -1;
   c->Read("WinX", &x, -1);
@@ -361,6 +439,7 @@ void exhaust_pi::SaveConfig() {
   c->Write("SoundEnabled", m_cfg.soundEnabled);
   c->Write("AlarmOnLoss", m_cfg.alarmOnLoss);
   c->Write("SoundFile", m_cfg.soundFile);
+  c->Write("EngineSignal", m_cfg.engineSignal);
   c->Write("ShowWindow", m_showWindow);
   c->Write("WinX", m_winPos.x);
   c->Write("WinY", m_winPos.y);

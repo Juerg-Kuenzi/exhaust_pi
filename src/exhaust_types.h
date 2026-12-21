@@ -18,6 +18,7 @@ struct ExhaustSettings {
   bool soundEnabled = true;      // akustischer Alarm
   bool alarmOnLoss = true;       // auch bei Datenausfall alarmieren
   wxString soundFile;            // WAV-Datei, leer = OpenCPN-Standardton
+  bool engineSignal = false;     // Motorsignal vom Tracker (PGN 127501) benutzen
 };
 
 struct DisplayState {
@@ -32,4 +33,5 @@ struct DisplayState {
   bool rateValid = false;
   double rate = 0.0;        // °C/min
   bool ackPossible = false;
+  wxString engineInfo;      // Zustand des Motorsignals, leer = Motorsignal aus
 };

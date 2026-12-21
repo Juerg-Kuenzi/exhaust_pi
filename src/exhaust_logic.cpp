@@ -34,9 +34,19 @@ void ExhaustLogic::UpdateRate(double t, double v) {
   m_rateValid = true;
 }
 
-ExhaustLogic::Events ExhaustLogic::AddSample(double tSec, double temp) {
+ExhaustLogic::Events ExhaustLogic::AddSample(double tSec, double temp, bool allowed) {
   Events ev;
   UpdateRate(tSec, temp);
+
+  if (!allowed) {
+    if (m_level != Level::Normal) {
+      m_level = Level::Normal;
+      m_cause = AlarmCause::None;
+      m_acked = false;
+      ev.cleared = true;
+    }
+    return ev;
+  }
 
   const bool limitCond = temp > m_p.limit;
   const bool rateOn = m_p.rateLimit > 0 && m_rateValid && temp > m_p.minOpTemp;

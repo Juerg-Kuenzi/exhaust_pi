@@ -75,6 +75,7 @@ void ExhaustWindow::UpdateDisplay(const DisplayState& st) {
       status += wxString::Format(U8("\nAnstieg: %+.1f °C/min"), st.rate);
   }
   status += wxString::Format(U8("\nVorwarnung %.0f °C · Alarm %.0f °C"), p.warn, p.limit);
+  if (!st.engineInfo.IsEmpty()) status += "\n" + st.engineInfo;
 
   if (m_value->GetLabel() != value) m_value->SetLabel(value);
   if (m_value->GetToolTipText() != status) {
